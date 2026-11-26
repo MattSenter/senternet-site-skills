@@ -47,6 +47,7 @@ Ask the user for all of the following up front. Do not proceed until they are co
   - `embedded`: renders the Payment Element on your page; needs `@stripe/stripe-js` + `@stripe/react-stripe-js` in the site root. Use when you want the payment UI to stay on your domain (e.g. a donation widget with custom amount selection).
 - **Pricing** — either **fixed price IDs** created in the Stripe Dashboard (one per plan/product), or a **dynamic amount** passed from the client and built into `price_data` at request time (donations / pay-what-you-want).
 - **Mode** per price — `payment` (one-time) or `subscription` (recurring). A site can mix both (premail sells monthly/annual as `subscription` and lifetime as `payment`).
+- **Managed Payments** (Stripe as merchant of record): whether Stripe sells on the user's behalf and handles sales tax, VAT, and compliance, for an extra per-transaction fee. Recommended for digital goods sold worldwide (burly uses it). It requires Stripe API version `2025-03-31.basil` or later, which step 8a's pin satisfies. It must be set the **same way in the sandbox and the live account**: a sandbox without it hides a version or field problem that live will hit, and vice versa. Turning it on for an existing product pinned below `basil` breaks every checkout ("Managed Payments is not supported on API version ..."), so migrate the pin first.
 - **Fulfillment** — one of:
   - `jwt` — sign an RS256 entitlement token the client app stores and re-validates. For desktop/native apps that must verify entitlement, possibly offline. Pulls in the activation/refresh/restore endpoints (step 8).
   - `receipt` — email the customer a thank-you/receipt via Resend.
@@ -70,7 +71,9 @@ This is done by the user in the Stripe Dashboard (outside this skill). Walk them
 1. Create the product(s) and a **Price** for each plan. Record each `price_...` ID — these become the values in step 5 / step 8. (Skip for dynamic-amount sites, which build `price_data` per request.)
 2. Decide `payment` vs `subscription` per price (recurring prices are `subscription`; one-time prices are `payment`).
 3. For subscriptions, enable the **Customer Portal** (Settings → Billing → Customer portal) so customers can manage/cancel; note the portal link for the client app.
-4. The **webhook endpoint** is registered later in step 9, once the deployed function has a URL.
+4. If checkout collects terms-of-service consent (`consent_collection: { terms_of_service: "required" }`, which the licensing skill uses), set the **Terms of service URL** under Settings → Public details, in **both** the sandbox and the live account. Without it every session create fails with "You cannot collect consent to your terms of service unless a URL is set".
+5. If the user chose **Managed Payments** in step 2, enable it in both the sandbox and the live account.
+6. The **webhook endpoint** is registered later in step 9, once the deployed function has a URL.
 
 premail's `functions/secrets/README.md` is a good written model of this dashboard checklist.
 
@@ -220,10 +223,12 @@ if (!admin.apps.length) {
 export const db = admin.firestore();
 ```
 
-`functions/src/stripe.ts` — a singleton with a pinned API version (premail's pattern):
+`functions/src/stripe.ts` — a singleton pinned to the API version the installed SDK declares, so request and response types match the wire format exactly. Read it with `node -e "console.log(require('stripe').API_VERSION)"` in `functions/` and write it in as a literal (burly: `2026-08-26.dahlia` with `stripe@22`). Never pin an older version with an `as unknown as` cast: that hides every field the newer types removed. Managed Payments needs `2025-03-31.basil` or later.
 
 ```typescript
 import Stripe from "stripe";
+
+export const STRIPE_API_VERSION = "2026-08-26.dahlia" as const; // = require('stripe').API_VERSION
 
 let cached: Stripe | null = null;
 
@@ -231,10 +236,12 @@ export function getStripe(): Stripe {
   if (cached) return cached;
   const key = process.env.STRIPE_SECRET_KEY;
   if (!key) throw new Error("STRIPE_SECRET_KEY not set");
-  cached = new Stripe(key, { apiVersion: "2025-02-24.acacia" });
+  cached = new Stripe(key, { apiVersion: STRIPE_API_VERSION });
   return cached;
 }
 ```
+
+Fields that moved or vanished in `basil` and later and bite this kind of integration: `PaymentIntent.invoice` is gone (detect a one-time purchase from a completed `payment`-mode Checkout Session instead), `invoice.subscription` moved to `invoice.parent.subscription_details.subscription`, invoice payments moved to `InvoicePayment` objects, and `Subscription.current_period_start/end` moved to the subscription items.
 
 #### b. Checkout — hosted shape
 
@@ -638,7 +645,7 @@ For the **hosted** shape, add `/api/*` rewrites so the browser hits clean same-o
 
 Add the matching rewrites for any other `onRequest` endpoints you exported — JWT extras (`/api/prices`, `/api/activation`, `/api/refresh`) and order recovery (`/api/recover` → `recoverPurchase`, used by both `jwt` and `signed-download-url` fulfillment). The **embedded** shape's callable needs no rewrite (it's invoked through the Firebase SDK). The **webhook** is an `onRequest` function — it does **not** need a rewrite; Stripe calls its deployed function URL directly.
 
-After the first deploy (step 12), copy the function's URL and in the Stripe Dashboard create a webhook endpoint pointing at it, subscribed to **`checkout.session.completed`**. Then put the endpoint's signing secret into `STRIPE_WEBHOOK_SECRET` (re-run the step-5 command if you used a placeholder).
+After the first deploy (step 12), copy the function's URL and in the Stripe Dashboard create a webhook endpoint pointing at it, subscribed to **`checkout.session.completed`**, on the **same API version** `stripe.ts` pins (webhook payload shapes follow the endpoint's version, not the SDK's). Then put the endpoint's signing secret into `STRIPE_WEBHOOK_SECRET` (re-run the step-5 command if you used a placeholder).
 
 ### 10. Update the deploy script and `.gitignore`
 
@@ -754,7 +761,8 @@ Once verified in test mode, repeat step 5 with live keys (`sk_live_...`, `pk_liv
 - **Local emulator secrets go in `functions/.secret.local`, never `functions/.env`.** The emulator reads declared secrets (`defineSecret`) only from `.secret.local`; a `.env` file populates plain `process.env` config, not secrets, so the Stripe keys would silently be empty. If a local call fails with "STRIPE_SECRET_KEY not set" / a Stripe auth error, check that the values are in `.secret.local` (and that you restarted the emulator after editing it) — this is the most common mistake.
 - **Always verify the webhook against `req.rawBody`.** Any middleware that re-serializes the JSON body breaks the signature check.
 - **Idempotency:** Stripe retries webhooks. Key side effects off `event.id` (e.g. `` `download/${event.id}` `` as the Resend idempotency key) and make fulfillment safe to run twice.
-- **Pin the Stripe API version** in `getStripe()` (premail uses `2025-02-24.acacia`) so a future SDK bump can't silently change request/response shapes.
+- **Pin the Stripe API version** in `getStripe()` to the SDK's own `API_VERSION` (step 8a) so a future SDK bump can't silently change request/response shapes, and create the webhook endpoint on that same version. To move an existing product to a newer version: deploy the functions on the new pin first, create a second webhook endpoint on the new version with the same events, switch `STRIPE_WEBHOOK_SECRET`, then delete the old endpoint. Only after that turn on anything that needs the newer version (Managed Payments).
+- **Firestore emulator port:** if `8080` is taken on the machine (another local service), set `emulators.firestore.port` in `firebase.json` to a free port (burly uses `8085`).
 - **Signed-download-URL + free tier can coexist.** Keep the paid file in a private bucket for signed URLs while a separate public download (e.g. comoji's `fetch-latest-release.mjs` manifest flow) serves a free build. If the site currently advertises itself as free, flag that the marketing copy and download CTAs need updating to introduce the paid tier — that's a separate change from this skill.
 - **Subscriptions:** enable the Customer Portal in the Stripe Dashboard and surface its link in the client app so users can manage or cancel. The `refreshToken` endpoint is what keeps a desktop app's entitlement in sync with subscription status.
 - **Order recovery** treats Stripe as the source of truth: it reissues whatever the customer already paid for, so it works equally for a lost JWT license or an expired signed download URL — only the phase-2 reissue line changes. Keep premail's abuse protections (hashed-email doc id, 15-min TTL, 5-attempt cap, constant-time response, never-enumerate). The `recoverOtp` collection and (for `jwt`) the `activations` collection both need Firestore — Firebase prompts to enable it on first deploy if it isn't already on.
