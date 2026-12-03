@@ -103,7 +103,7 @@ Check each item against the site and add what is missing. Most Senternet sites a
 | Disclosure, FAQ toggle, submenu | A `<button>` with `aria-expanded` and `aria-controls`; Enter and Space toggle it. `<details>`/`<summary>` is fine and needs no ARIA. |
 | Mobile menu | Toggle button has an accessible name that says open or close; Escape closes it; focus returns to the toggle on close; while open, the page behind is `inert`; while closed, its links are not focusable (`hidden` or `inert`, not just translated off screen). |
 | Dialog | Native `<dialog>` with `showModal()`, or `role="dialog"` with `aria-modal`, a label, a focus trap, Escape to close, and focus returned to the opener. |
-| Carousel | Previous and next are labelled buttons; anything that auto-advances has a visible pause button, pauses while keyboard focus is inside it, and stops under `prefers-reduced-motion`. A slide that can take focus must come into view when it does. In a transform-driven carousel, focusing an off-screen slide makes the browser scroll the `overflow: hidden` wrapper, which displaces every slide: reset the wrapper's `scrollLeft` on scroll and move the carousel to the focused slide. Position dots are plain buttons with `aria-current`, not `role="tab"` without panels. |
+| Carousel | Previous and next are labelled buttons; anything that auto-advances has a visible pause button, pauses while keyboard focus is inside it, and under `prefers-reduced-motion` starts paused and changes slides instantly (keep a near-zero transition duration instead of `none` if the code waits on `transitionend`). A slide that can take focus must come into view when it does. In a transform-driven carousel, focusing an off-screen slide makes the browser scroll the `overflow: hidden` wrapper, which displaces every slide: reset the wrapper's `scrollLeft` on scroll and move the carousel to the focused slide. Position dots are plain buttons with `aria-current`, not `role="tab"` without panels. |
 | Tabs | `role="tablist"`, `tab`, `tabpanel`; arrow keys move between tabs; only the active tab is in the Tab order. |
 | Toast, copy confirmation, form result | Rendered into a live region that exists before the message arrives: `role="status"` for confirmations, `role="alert"` for errors. |
 | Consent banner | Reachable early in the Tab order, does not trap focus, does not cover focused content. |
@@ -153,6 +153,7 @@ What it checks per route:
 | Focus ring contrast | 2.4.7, 1.4.11 | ring colour against the solid colour behind the control, 3:1 |
 | Focus hidden or covered | 2.4.7, 2.4.11 | focused control must be on screen and not under a fixed or sticky element |
 | Unreachable and click-only controls | 2.1.1 | focusable controls the Tab walk never reached; pointer-cursor elements that are not focusable |
+| Covered controls | 2.5.8 | hit-tests the centre of every control at both widths; one under another layer cannot be clicked even though Tab reaches it |
 | Reflow | 1.4.10 | no sideways scroll at 320 px |
 | Text spacing | 1.4.12 | applies the WCAG spacing overrides and looks for clipped text |
 | Target size | 2.5.8 | controls under 24 by 24 px at phone width |

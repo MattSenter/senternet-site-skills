@@ -14,7 +14,7 @@
 // Per route it runs axe-core (WCAG 2.0/2.1/2.2 A and AA) at desktop and phone
 // widths and again in dark mode for contrast, then the checks axe cannot do:
 // a real Tab walk (skip link, focus indicator and its contrast, focus hidden or
-// covered, unreachable controls), reflow at 320 px, text-spacing overrides, 24 px
+// covered, unreachable controls, controls hidden under another layer), reflow at 320 px, text-spacing overrides, 24 px
 // target size, motion under prefers-reduced-motion, content that moves on its own,
 // and unique titles and matching lang
 // across routes. Run it from the site root: puppeteer and axe-core resolve from
@@ -253,6 +253,27 @@ const targetSize = () => {
     : []
 }
 
+// A control that sits under another layer cannot be clicked or tapped, even though
+// the keyboard still reaches it. Hit-test the centre of every control.
+const covered = () => {
+  const A = window.__a11y
+  const hits = []
+  for (const el of A.tabbables()) {
+    el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' })
+    const r = el.getBoundingClientRect()
+    const x = r.left + r.width / 2
+    const y = r.top + r.height / 2
+    if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) continue
+    const top = document.elementFromPoint(x, y)
+    if (!top || el.contains(top) || top.contains(el) || top.closest('label')?.contains(el)) continue
+    hits.push(`${A.desc(el)} is under ${A.desc(top)}`)
+  }
+  scrollTo(0, 0)
+  return hits.length
+    ? [{ sc: '2.5.8', level: 'fail', check: 'covered-control', msg: `${hits.length} control(s) are covered by another element at ${innerWidth} px wide and cannot be clicked: ${hits.slice(0, 4).join('; ')}` }]
+    : []
+}
+
 const reflow = () => {
   const A = window.__a11y
   const vw = document.documentElement.clientWidth
@@ -394,6 +415,7 @@ async function auditRoute(browser, route) {
   out.tabStops = stops
   if (stops === 0) out.issues.push({ sc: '2.1.1', level: 'review', check: 'no-tab-stops', msg: 'Tab reached no controls on this page' })
   out.issues.push(...(await page.evaluate(afterWalk)))
+  out.issues.push(...(await page.evaluate(covered)))
   out.issues.push(...(await page.evaluate(textSpacing)))
   await page.close()
 
@@ -408,6 +430,7 @@ async function auditRoute(browser, route) {
   ;({ page } = await open(browser, route, { width: 390, height: 844 }))
   addAxe(await page.evaluate(runAxe, { runOnly: { type: 'tag', values: AXE_TAGS } }), 'phone')
   out.issues.push(...(await page.evaluate(targetSize)))
+  out.issues.push(...(await page.evaluate(covered)))
   await page.setViewport({ width: 320, height: 640 })
   await sleep(300)
   out.issues.push(...(await page.evaluate(reflow)))
