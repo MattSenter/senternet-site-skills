@@ -8,7 +8,10 @@ Each skill in `.claude/skills/` is a directory containing `SKILL.md` and becomes
 
 Showcase of sites built with these skills:
 
-- [StockCar](https://www.stockcar.app) - Turn your stock and investment portfolio into an up-to-date personalized podcast.
+- [Weatherling](https://www.weatherling.app) - A little weather for your Mac: rain, snow, sun, and wind among your open windows.
+- [Burly](https://www.burly.link) - Every link, in the right browser profile. A native macOS menu bar link router.
+- [Comoji](https://www.comoji.io) - Slack-style :emoji: autocomplete everywhere on your Mac.
+- [Premail](https://www.premail.pro) - Your inbox, defended. A privacy-first desktop app that filters email before it reaches you.
 - [Bee Ready](https://www.beeready.buzz) - Non-profit providing CPR training and AEDs to youth sports teams.
 
 ## Prerequisites
