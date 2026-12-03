@@ -13,9 +13,10 @@
 //
 // Per route it runs axe-core (WCAG 2.0/2.1/2.2 A and AA) at desktop and phone
 // widths and again in dark mode for contrast, then the checks axe cannot do:
-// a real Tab walk (skip link, focus indicator, focus hidden or covered, unreachable
-// controls), reflow at 320 px, text-spacing overrides, 24 px target size,
-// motion under prefers-reduced-motion, and unique titles and matching lang
+// a real Tab walk (skip link, focus indicator and its contrast, focus hidden or
+// covered, unreachable controls), reflow at 320 px, text-spacing overrides, 24 px
+// target size, motion under prefers-reduced-motion, content that moves on its own,
+// and unique titles and matching lang
 // across routes. Run it from the site root: puppeteer and axe-core resolve from
 // the site's node_modules.
 //
@@ -126,13 +127,28 @@ const installHelpers = () => {
   }
   const SEL = 'a[href],button,input:not([type=hidden]),select,textarea,summary,[tabindex],[role=button],[role=link],[contenteditable=""],[contenteditable=true]'
   const tabbables = () => [...document.querySelectorAll(SEL)].filter((el) => !el.disabled && el.tabIndex >= 0 && !el.closest('[inert]') && visible(el))
+  const hasOutline = (cs) => cs.outlineStyle !== 'none' && parseFloat(cs.outlineWidth) > 0
   const focusStyle = (el) => {
     const cs = getComputedStyle(el)
-    return ['outlineStyle', 'outlineWidth', 'outlineColor', 'outlineOffset', 'boxShadow', 'backgroundColor', 'color', 'textDecorationLine',
-      'textDecorationColor', 'borderTopColor', 'borderBottomColor', 'borderLeftColor', 'borderRightColor', 'borderBottomWidth', 'opacity', 'transform', 'filter']
-      .map((k) => cs[k]).join('|')
+    // An outline's colour and offset only count when an outline is actually drawn.
+    const outline = hasOutline(cs) ? [cs.outlineStyle, cs.outlineWidth, cs.outlineColor, cs.outlineOffset].join(' ') : 'none'
+    return [outline, ...['boxShadow', 'backgroundColor', 'color', 'textDecorationLine', 'textDecorationColor', 'borderTopColor', 'borderBottomColor',
+      'borderLeftColor', 'borderRightColor', 'borderBottomWidth', 'opacity', 'transform', 'filter'].map((k) => cs[k])].join('|')
   }
-  window.__a11y = { desc, visible, tabbables, focusStyle, SEL, seen: new Map(), last: null }
+  const rgba = (c) => { const m = c.match(/[\d.]+/g); return m ? [+m[0], +m[1], +m[2], m[3] === undefined ? 1 : +m[3]] : null }
+  const lum = ([r, g, b]) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4 }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b) }
+  const contrast = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((m, n) => n - m); return (x + 0.05) / (y + 0.05) }
+  // The solid colour behind an element's focus ring, or null when an image or gradient is in the way.
+  const backdrop = (el) => {
+    for (let n = el.parentElement; n; n = n.parentElement) {
+      const cs = getComputedStyle(n)
+      if (cs.backgroundImage !== 'none') return null
+      const c = rgba(cs.backgroundColor)
+      if (c && c[3] > 0.9) return c
+    }
+    return [255, 255, 255, 1]
+  }
+  window.__a11y = { desc, visible, tabbables, focusStyle, hasOutline, rgba, contrast, backdrop, SEL, seen: new Map(), last: null }
 }
 
 const tabStep = () => {
@@ -171,6 +187,14 @@ const tabStep = () => {
       let cover = top
       while (cover && !['fixed', 'sticky'].includes(getComputedStyle(cover).position)) cover = cover.parentElement
       if (cover) out.issues.push({ sc: '2.4.11', level: 'fail', check: 'focus-obscured', msg: `Focused control is covered by ${A.desc(cover)}: ${d}` })
+    }
+  }
+  const cs = getComputedStyle(el)
+  if (wasVisible && A.hasOutline(cs) && cs.boxShadow === 'none') {
+    const ring = A.rgba(cs.outlineColor)
+    const behind = A.backdrop(el)
+    if (ring && behind && A.contrast(ring, behind) < 3) {
+      out.issues.push({ sc: '2.4.7', level: 'fail', check: 'focus-ring-contrast', msg: `Focus ring ${cs.outlineColor} has ${A.contrast(ring, behind).toFixed(1)}:1 contrast against the rgb(${behind.slice(0, 3).join(', ')}) behind it (needs 3:1): ${d}` })
     }
   }
   A.last = { el, d, wasVisible, style: A.focusStyle(el), parentStyle: el.parentElement ? A.focusStyle(el.parentElement) : '' }
@@ -257,6 +281,23 @@ const motion = () => {
   const media = [...document.querySelectorAll('video[autoplay],audio[autoplay]')].filter((m) => !m.paused)
   if (media.length) issues.push({ sc: '2.2.2', level: 'fail', check: 'autoplay', msg: `${media.length} autoplaying media element(s) keep playing under prefers-reduced-motion: ${media.slice(0, 3).map(A.desc).join('; ')}` })
   return issues
+}
+
+// Content that moves with nobody touching the page: a script-driven carousel or ticker
+// never shows up as a looping CSS animation. Compare where things are, six seconds apart.
+const autoMotion = async () => {
+  const A = window.__a11y
+  const snap = () => new Map([...document.querySelectorAll('body *')].filter(A.visible).map((el) => { const r = el.getBoundingClientRect(); return [el, `${Math.round(r.left)},${Math.round(r.top)},${Math.round(r.width)},${Math.round(r.height)}`] }))
+  scrollTo(0, 0)
+  await new Promise((r) => setTimeout(r, 500))
+  const before = snap()
+  await new Promise((r) => setTimeout(r, 6000))
+  const after = snap()
+  const moved = [...before].filter(([el, pos]) => el.isConnected && after.has(el) && after.get(el) !== pos).map(([el]) => el)
+  const outer = moved.filter((el) => !moved.some((o) => o !== el && o.contains(el)))
+  return outer.length
+    ? [{ sc: '2.2.2', level: 'review', check: 'auto-motion', msg: `Content moves on its own, with reduced motion requested. It needs a visible, keyboard-operable pause control (and ideally stays still under reduced motion): ${outer.slice(0, 3).map(A.desc).join('; ')}` }]
+    : []
 }
 
 const runAxe = async (o) => {
@@ -360,6 +401,7 @@ async function auditRoute(browser, route) {
   ;({ page } = await open(browser, route, { width: 1440, height: 900, dark: true, reduce: true }))
   addAxe(await page.evaluate(runAxe, { runOnly: { type: 'rule', values: ['color-contrast'] } }), 'desktop dark')
   out.issues.push(...(await page.evaluate(motion)))
+  out.issues.push(...(await page.evaluate(autoMotion)))
   await page.close()
 
   // Phone: axe, target size, then reflow at 320.
@@ -377,7 +419,11 @@ async function auditRoute(browser, route) {
 // skews the focus, scroll and motion checks. Each page here is its browser's only tab.
 const launch = () => puppeteer.launch({
   headless: true,
-  args: ['--disable-background-timer-throttling', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding'],
+  args: [
+    '--disable-background-timer-throttling', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding',
+    // Chrome refuses to start sandboxed as root, which is how CI containers run.
+    ...(process.getuid?.() === 0 || process.env.CI ? ['--no-sandbox', '--disable-setuid-sandbox'] : []),
+  ],
 })
 const withTimeout = (p, ms, what) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(`${what} timed out after ${ms / 1000}s`)), ms))])
 const results = []

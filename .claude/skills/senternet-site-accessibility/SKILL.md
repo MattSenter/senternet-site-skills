@@ -65,6 +65,8 @@ Check each item against the site and add what is missing. Most Senternet sites a
   ```
 
   Search for `outline-none`, `outline: none`, and `outline: 0`. Each one needs a replacement indicator or has to go.
+- **The ring must contrast with every background it lands on.** A dark ring vanishes on a dark hero, band, or footer. Give dark sections their own ring colour (`.band :focus-visible { outline-color: var(--color-paper) }`); the 2px offset keeps it clear of light buttons inside them.
+- `<main>` is a programmatic focus target, not a control. If the global `:focus-visible` rule outranks its `outline-none`, add `main:focus-visible { outline: none }` so the skip link does not ring the whole page.
 - No positive `tabindex`. Focus order follows reading order.
 - A sticky header or consent banner must not cover the focused control. Give the scroll container `scroll-padding-top` equal to the sticky header's height.
 - **Route changes (Vite track).** A client-side navigation leaves focus on the old link and announces nothing. Add one component inside the router:
@@ -101,7 +103,7 @@ Check each item against the site and add what is missing. Most Senternet sites a
 | Disclosure, FAQ toggle, submenu | A `<button>` with `aria-expanded` and `aria-controls`; Enter and Space toggle it. `<details>`/`<summary>` is fine and needs no ARIA. |
 | Mobile menu | Toggle button has an accessible name that says open or close; Escape closes it; focus returns to the toggle on close; while open, the page behind is `inert`; while closed, its links are not focusable (`hidden` or `inert`, not just translated off screen). |
 | Dialog | Native `<dialog>` with `showModal()`, or `role="dialog"` with `aria-modal`, a label, a focus trap, Escape to close, and focus returned to the opener. |
-| Carousel | Previous and next are labelled buttons; anything that auto-advances has a visible pause button and stops under `prefers-reduced-motion`; off-screen slides are not focusable. |
+| Carousel | Previous and next are labelled buttons; anything that auto-advances has a visible pause button, pauses while keyboard focus is inside it, and stops under `prefers-reduced-motion`. A slide that can take focus must come into view when it does. In a transform-driven carousel, focusing an off-screen slide makes the browser scroll the `overflow: hidden` wrapper, which displaces every slide: reset the wrapper's `scrollLeft` on scroll and move the carousel to the focused slide. Position dots are plain buttons with `aria-current`, not `role="tab"` without panels. |
 | Tabs | `role="tablist"`, `tab`, `tabpanel`; arrow keys move between tabs; only the active tab is in the Tab order. |
 | Toast, copy confirmation, form result | Rendered into a live region that exists before the message arrives: `role="status"` for confirmations, `role="alert"` for errors. |
 | Consent banner | Reachable early in the Tab order, does not trap focus, does not cover focused content. |
@@ -148,12 +150,14 @@ What it checks per route:
 | Contrast in dark mode | 1.4.3 | axe again with `prefers-color-scheme: dark` |
 | Skip link | 2.4.1 | first Tab stop must be an in-page link to an element that exists |
 | Focus indicator | 2.4.7 | Tabs through the page and compares each control's styles focused and unfocused |
+| Focus ring contrast | 2.4.7, 1.4.11 | ring colour against the solid colour behind the control, 3:1 |
 | Focus hidden or covered | 2.4.7, 2.4.11 | focused control must be on screen and not under a fixed or sticky element |
 | Unreachable and click-only controls | 2.1.1 | focusable controls the Tab walk never reached; pointer-cursor elements that are not focusable |
 | Reflow | 1.4.10 | no sideways scroll at 320 px |
 | Text spacing | 1.4.12 | applies the WCAG spacing overrides and looks for clipped text |
 | Target size | 2.5.8 | controls under 24 by 24 px at phone width |
 | Reduced motion | 2.2.2 | looping or long animations and autoplay media that still run under `reduce` |
+| Content that moves on its own | 2.2.2 | positions compared six seconds apart with nobody touching the page (a review item: confirm the pause control) |
 | Unique titles, matching `lang` | 2.4.2, 3.1.1 | compared across all routes |
 
 Read the report in this order:
@@ -168,7 +172,11 @@ Fix in shared components and tokens first; one fix there usually clears a findin
 
 A clean script run finds perhaps half of real problems. This pass is required before the statement is published.
 
-**Keyboard only.** Using the inventory from Step 1, operate every widget and every flow in a real browser without the mouse: open and close the menu, walk a dropdown, expand an FAQ, advance and pause a carousel, open and dismiss a dialog and the consent banner, switch language, submit each form empty and then with a deliberate error. For each: can you reach it, operate it, see where focus is, and get out? After each close, is focus back on the control that opened it? After a route change, does focus move to the main content? Capture a screenshot of anything that fails.
+The script and the manual pass check each other. On the first real run (senter.net) the script reported nothing, the keyboard pass found six problems, and two of them turned out to be things the script could have caught. When the manual pass finds something a machine could detect, add the check to `scripts/a11y-audit.mjs` in this skill so the next site gets it for free.
+
+**Keyboard only.** Using the inventory from Step 1, operate every widget and every flow in a real browser without the mouse: open and close the menu, walk a dropdown, expand an FAQ, advance and pause a carousel, open and dismiss a dialog and the consent banner, switch language, submit each form empty and then with a deliberate error. For each: can you reach it, operate it, see where focus is, and get out? After each close, is focus back on the control that opened it? After a route change, does focus move to the main content? Hold focus on a control inside anything that auto-advances for ten seconds: does it stay put? Tab through every slide of a carousel and then look at it: is it still laid out correctly? Capture a screenshot of anything that fails.
+
+A scripted walkthrough counts when it presses real keys in a real browser (Puppeteer `page.keyboard.press`) and you look at the screenshots. Log `document.activeElement`, its position, and its computed outline at each step.
 
 **Zoom.** At 200% browser zoom on a desktop width, nothing overlaps, truncates, or disappears.
 
@@ -197,7 +205,9 @@ cp <this skill>/scripts/a11y-audit.mjs scripts/a11y-audit.mjs
 "check:a11y": "node scripts/a11y-audit.mjs"
 ```
 
-Add `npm run check:a11y` to the deploy workflow after the production build and before the deploy step. Add `a11y-report/` to `.gitignore`. New pages are covered automatically once they are in the sitemap; add any noindex routes with `--routes` in a second script entry.
+Add `npm run check:a11y` to the site's pre-deploy checks: the deploy workflow after the production build and before the deploy step, or the CI job that already runs the production render when the deploy workflow is kept to deploying only. Add `a11y-report/` to `.gitignore`. New pages are covered automatically once they are in the sitemap. If the site has a routes manifest that includes noindex pages, feed all of it to `--routes` instead (for example `node scripts/a11y-audit.mjs --routes "$(node -e "import('./scripts/routes.mjs').then((m) => console.log(m.ROUTE_PATHS.join(',')))")"`).
+
+Record the rules a future change could break (which class makes a section dark, which element is the route-change focus target) in the site's `AGENTS.md`.
 
 ## Step 6: Publish the accessibility statement
 
