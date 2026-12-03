@@ -124,6 +124,7 @@ Claude will ask which framework track to use (see below), then for your app name
 6. **Phase 5** — Images (WebP conversion, OG share images)
 7. **Phase 6** — Performance (local Lighthouse, mobile optimization; PSI after deploy when upfitting a live site)
 8. **Phase 7** — Optional (i18n, ad landing pages, blog, compare pages, reCAPTCHA)
+9. **Accessibility** — WCAG 2.2 AA audit, fixes, CI gate, and the /accessibility statement, once every page and widget exists
 
 ### Individual skills
 
@@ -154,6 +155,7 @@ Claude will ask which framework track to use (see below), then for your app name
 | `/senternet-site-share-images` | Per-page OG share image generation with Sharp + SVG |
 | `/senternet-site-prerender` | Puppeteer-based static prerendering for all routes |
 | `/senternet-site-lighthouse` | Lighthouse/PageSpeed optimization checklist and decisions |
+| `/senternet-site-accessibility` | WCAG 2.2 AA: baseline patterns, a real-browser audit of every route and language (axe-core plus keyboard, reflow, target size, dark-mode contrast, and reduced-motion checks), a manual keyboard and VoiceOver pass, a CI gate, and a localized /accessibility statement |
 | `/senternet-site-mobile-optimize` | Mobile image optimization, lazy loading, animation disabling |
 | `/senternet-site-mobile-forms` | Mobile keyboard, autocomplete, and autocorrect attributes for all form inputs |
 | `/senternet-site-download-handoff` | Desktop-app download handoff for mobile: email, share, copy, and download anyway |

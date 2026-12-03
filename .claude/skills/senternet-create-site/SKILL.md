@@ -478,6 +478,20 @@ Every service added after this point must have its origins added to the policy i
 
 ---
 
+## Step 23b: Accessibility (WCAG 2.2 AA)
+
+Run this after every page, widget, and language exists and before the verification build. This step is not optional: every Senternet site targets WCAG 2.2 Level AA and ships an accessibility statement. The Lighthouse accessibility score from Step 15 is a floor, not conformance.
+
+**Detection:**
+- `scripts/a11y-audit.mjs` exists, `package.json` has a `check:a11y` script, and an `/accessibility` route exists → run `npm run check:a11y` against a fresh production build, fix any blocking findings, and redo the manual pass only for pages and widgets added since the last `docs/accessibility-audit-*.md`
+- Any of those is missing → run the full skill
+
+Execute `/senternet-site-accessibility`. It builds in the baseline (skip link, visible focus, route-change focus, accessible widgets and forms, reduced motion), audits every route in every language in a real browser, does the manual keyboard and VoiceOver pass, gates deploys on `check:a11y`, and writes the localized `/accessibility` statement page.
+
+The `/accessibility` page is a new route, so the page-add rule below applies to it, and it must exist in every language the site ships.
+
+---
+
 ## Step 24: Verify everything works
 
 **Vite track:**
@@ -488,6 +502,7 @@ Every service added after this point must have its origins added to the policy i
 4. *(Optional)* Verify staging URL loads and meta tags are correct
 5. Fix any Lighthouse failures found on the local production build before first production deploy
 6. Load the local production build and confirm the console is free of CSP violations
+   `npm run check:a11y` — zero blocking accessibility findings on the production build
 7. `npm run deploy:prod` — deploys to production + runs IndexNow
 8. *(Optional, upfit only)* If an existing deployed site and production URL are already detectable, run PageSpeed Insights against production after deploy to capture live CDN behavior
 
@@ -498,7 +513,7 @@ Every service added after this point must have its origins added to the policy i
 3. `npm run build` — no errors, and the route table shows the marketing routes as static (`○`), not dynamic (`ƒ`)
 4. `npm start`, then `curl` each route and confirm real HTML and correct per-page meta come back
 5. Confirm `/sitemap.xml` lists only indexable routes and `/robots.txt` points at the canonical host
-6. Fix any Lighthouse failures against the local production server before the first production rollout
+6. Fix any Lighthouse failures against the local production server before the first production rollout, and confirm `npm run check:a11y` reports zero blocking findings against it
 7. Deploy by pushing to the connected branch, or `npm run deploy:prod` to force a rollout; watch it reach `READY` before running IndexNow
 8. Confirm the `Content-Security-Policy` header comes back on a deployed response and the console is free of CSP violations
 9. Verify the deployed backend serves the same HTML the local production server did — a variable missing from `apphosting.yaml` shows up here as an empty analytics ID or a wrong canonical host, and nowhere earlier
@@ -535,4 +550,4 @@ If any are missing, execute `/senternet-site-init` for only the missing files. T
 
 ## Footer link organization (enforce as links accumulate)
 
-The footer collects links from many skills (AI Disclosure, Other Projects, blog, compare pages, legal pages). Once it holds more than ~4–5 links, divide it into labeled category columns (e.g. **Legal** — Terms, Privacy, AI Disclosure; **Product** — Features, Pricing, Download; **Company** — About, Blog, Other Projects) rather than letting a single flat row grow unbounded. Each new footer link goes into the category it belongs to. See `/senternet-site-design` for the `SiteFooter.tsx` grouping convention. On upfit runs, if the footer already has many links in a flat list, migrate them into grouped columns.
+The footer collects links from many skills (AI Disclosure, Accessibility, Other Projects, blog, compare pages, legal pages). Once it holds more than ~4–5 links, divide it into labeled category columns (e.g. **Legal** — Terms, Privacy, AI Disclosure, Accessibility; **Product** — Features, Pricing, Download; **Company** — About, Blog, Other Projects) rather than letting a single flat row grow unbounded. Each new footer link goes into the category it belongs to. See `/senternet-site-design` for the `SiteFooter.tsx` grouping convention. On upfit runs, if the footer already has many links in a flat list, migrate them into grouped columns.

@@ -99,6 +99,8 @@ After a fresh deploy, wait 10–15 min before measuring — Firebase CDN edge no
 
 ## Accessibility checklist (target ≥98)
 
+This score is a floor. It does not show WCAG conformance: Lighthouse cannot press Tab, check focus, or test more than one page and width. `/senternet-site-accessibility` owns WCAG 2.2 AA, including the keyboard, screen reader, reflow, and reduced-motion checks.
+
 - [ ] All text uses sufficient contrast ratio (≥4.5:1 for normal text, ≥3:1 for large text)
 - [ ] All `<img>` elements have descriptive `alt` text (empty `alt=""` for decorative images)
 - [ ] No `<button>` nested inside `<a>` — use styled `<a>` for navigation
