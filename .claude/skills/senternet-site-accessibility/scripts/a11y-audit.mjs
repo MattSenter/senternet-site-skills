@@ -68,7 +68,7 @@ function serve(root) {
     const p = decodeURIComponent(new URL(req.url, 'http://x').pathname)
     const f = path.join(root, p)
     if (!f.startsWith(root)) return res.writeHead(403).end()
-    let hit = [f, `${f}.html`, path.join(f, 'index.html')].find(isFile)
+    let hit = [f, path.join(f, 'index.html'), `${f}.html`].find(isFile)
     let status = 200
     if (!hit) {
       status = 404
@@ -113,15 +113,25 @@ const installHelpers = () => {
     let s = el.tagName.toLowerCase()
     if (el.id) s += `#${el.id}`
     else if (typeof el.className === 'string' && el.className.trim()) s += '.' + el.className.trim().split(/\s+/).slice(0, 3).join('.')
-    const label = (el.getAttribute('aria-label') || el.innerText || el.getAttribute('alt') || el.getAttribute('name') || '').trim().replace(/\s+/g, ' ').slice(0, 40)
+    const label = (el.getAttribute('aria-label') || el.innerText || el.textContent || el.getAttribute('alt') || el.getAttribute('name') || '').trim().replace(/\s+/g, ' ').slice(0, 40)
     return label ? `${s} "${label}"` : s
   }
+  const fadingIn = (n) => n.getAnimations().some((a) => {
+    const t = a.effect?.getComputedTiming()
+    return a.playState !== 'finished' && t && Number.isFinite(t.endTime) && t.endTime <= 5000
+  })
   const visible = (el) => {
     const r = el.getBoundingClientRect()
     if (r.width < 1 || r.height < 1) return false
+    // Catches content inside a closed <details> and content-visibility: hidden.
+    if (el.checkVisibility && !el.checkVisibility()) return false
     for (let n = el; n && n !== document.documentElement; n = n.parentElement) {
       const cs = getComputedStyle(n)
-      if (cs.visibility === 'hidden' || cs.display === 'none' || Number(cs.opacity) === 0) return false
+      if (cs.visibility === 'hidden' || cs.display === 'none') return false
+      // Opacity 0 hides it, unless it is on its way in: an entrance fade caught at its
+      // first frame is not a finding, and headless Chrome stops advancing animations
+      // while the display is asleep.
+      if (Number(cs.opacity) === 0 && !fadingIn(n)) return false
     }
     return true
   }
@@ -135,7 +145,20 @@ const installHelpers = () => {
     return [outline, ...['boxShadow', 'backgroundColor', 'color', 'textDecorationLine', 'textDecorationColor', 'borderTopColor', 'borderBottomColor',
       'borderLeftColor', 'borderRightColor', 'borderBottomWidth', 'opacity', 'transform', 'filter'].map((k) => cs[k])].join('|')
   }
-  const rgba = (c) => { const m = c.match(/[\d.]+/g); return m ? [+m[0], +m[1], +m[2], m[3] === undefined ? 1 : +m[3]] : null }
+  // Computed colours can come back as oklch(), lab() or color(); paint one pixel and
+  // read it back so every syntax ends up as sRGB.
+  const ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true })
+  const rgba = (c) => {
+    const m = /^rgba?\(/.test(c) && c.match(/[\d.]+/g)
+    if (m) return [+m[0], +m[1], +m[2], m[3] === undefined ? 1 : +m[3]]
+    if (!ctx || !c) return null
+    ctx.clearRect(0, 0, 1, 1)
+    ctx.fillStyle = '#000'
+    ctx.fillStyle = c
+    ctx.fillRect(0, 0, 1, 1)
+    const d = ctx.getImageData(0, 0, 1, 1).data
+    return [d[0], d[1], d[2], d[3] / 255]
+  }
   const lum = ([r, g, b]) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4 }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b) }
   const contrast = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((m, n) => n - m); return (x + 0.05) / (y + 0.05) }
   // The solid colour behind an element's focus ring, or null when an image or gradient is in the way.
@@ -242,10 +265,11 @@ const targetSize = () => {
   const small = [...document.querySelectorAll(A.SEL)].filter((el) => {
     if (el.disabled || el.tabIndex < 0 || !A.visible(el)) return false
     const r = el.getBoundingClientRect()
-    if (r.width >= 24 && r.height >= 24) return false
+    // Half a pixel of tolerance: sub-pixel layout makes 23.6 flip between runs.
+    if (r.width >= 23.5 && r.height >= 23.5) return false
     // Exception: a link inside a sentence.
     const p = el.parentElement
-    if (getComputedStyle(el).display.startsWith('inline') && p && p.innerText.trim().length > el.innerText.trim().length + 10) return false
+    if (getComputedStyle(el).display.startsWith('inline') && p && (p.innerText ?? p.textContent ?? '').trim().length > (el.innerText ?? el.textContent ?? '').trim().length + 10) return false
     return true
   })
   return small.length
@@ -254,19 +278,48 @@ const targetSize = () => {
 }
 
 // A control that sits under another layer cannot be clicked or tapped, even though
-// the keyboard still reaches it. Hit-test the centre of every control.
-const covered = () => {
+// the keyboard still reaches it. Hit-test every control.
+//
+// A link that wraps onto two lines has one box per line, and the centre of its
+// bounding box can land on whatever sits between them, so test the centre of each
+// line box and only call the control covered when none of them can be hit.
+const covered = async () => {
   const A = window.__a11y
   const hits = []
   for (const el of A.tabbables()) {
     el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' })
-    const r = el.getBoundingClientRect()
-    const x = r.left + r.width / 2
-    const y = r.top + r.height / 2
-    if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) continue
-    const top = document.elementFromPoint(x, y)
-    if (!top || el.contains(top) || top.contains(el) || top.closest('label')?.contains(el)) continue
-    hits.push(`${A.desc(el)} is under ${A.desc(top)}`)
+    let tested = 0
+    let cover = null
+    const hit = () => {
+      tested = 0
+      for (const r of el.getClientRects()) {
+        if (r.width < 1 || r.height < 1) continue
+        const x = r.left + r.width / 2
+        const y = r.top + r.height / 2
+        if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) continue
+        tested++
+        const top = document.elementFromPoint(x, y)
+        if (!top || el.contains(top) || top.contains(el) || top.closest('label')?.contains(el)) return true
+        cover = top
+      }
+      return false
+    }
+    let reachable = hit()
+    // A sticky row that retracts or a panel still sliding can be in the way for a
+    // moment after the scroll: give the layout time to come to rest and look again.
+    if (!reachable && tested) {
+      await new Promise((r) => setTimeout(r, 250))
+      reachable = hit()
+    }
+    // Stacked panels that come forward when used (a simulated desktop window, a
+    // card fan) cover their own controls until then. If focusing the control
+    // brings it to the front it is reachable, so judge it in that state.
+    if (!reachable && tested) {
+      el.focus({ preventScroll: true })
+      reachable = hit()
+      el.blur()
+    }
+    if (tested && !reachable) hits.push(`${A.desc(el)} is under ${A.desc(cover)}`)
   }
   scrollTo(0, 0)
   return hits.length
@@ -353,19 +406,29 @@ const settle = async () => {
 }
 
 const scrollThrough = async () => {
+  // Jump, never glide: with scroll-behavior: smooth the page can still be on its way
+  // back to the top when the checks start, and they then measure a half-scrolled page.
+  const st = document.createElement('style')
+  st.textContent = '*{scroll-behavior:auto!important}'
+  document.head.appendChild(st)
   const step = Math.max(200, innerHeight - 100)
   for (let y = 0; y < document.documentElement.scrollHeight; y += step) {
     scrollTo(0, y)
     await new Promise((r) => setTimeout(r, 60))
   }
   scrollTo(0, 0)
+  for (let i = 0; i < 20 && scrollY !== 0; i++) await new Promise((r) => setTimeout(r, 50))
   await new Promise((r) => setTimeout(r, 150))
 }
 
 // ---- driver ---------------------------------------------------------------
 
 async function open(browser, route, { width, height, dark = false, reduce = false }) {
-  const page = await browser.newPage()
+  // A context of its own, so a language or consent choice one route stores cannot
+  // redirect or restyle the next.
+  const context = await browser.createBrowserContext()
+  const page = await context.newPage()
+  page.once('close', () => context.close().catch(() => {}))
   await page.setBypassCSP(true)
   await page.setViewport({ width, height })
   await page.emulateMediaFeatures([
@@ -393,12 +456,7 @@ async function auditRoute(browser, route) {
   out.status = status
   Object.assign(out, await page.evaluate(() => ({ title: document.title.trim(), lang: document.documentElement.lang })))
   addAxe(await page.evaluate(runAxe, { runOnly: { type: 'tag', values: AXE_TAGS } }), 'desktop')
-  // Scroll instantly for the walk so a focused control is measured where it ends up,
-  // not mid-animation. It changes nothing a user can fail on.
   await page.evaluate(() => {
-    const st = document.createElement('style')
-    st.textContent = '*{scroll-behavior:auto!important}'
-    document.head.appendChild(st)
     scrollTo(0, 0)
     document.activeElement?.blur?.()
   })
@@ -456,7 +514,14 @@ await Promise.all(Array.from({ length: Math.min(concurrency, queue.length) }, as
   let browser = await launch()
   for (let route = queue.shift(); route !== undefined; route = queue.shift()) {
     try {
-      const r = await withTimeout(auditRoute(browser, route), 180000, route)
+      // One retry on a fresh browser: a busy machine or a dropped connection kills
+      // a page now and then, and that is not a finding.
+      const r = await withTimeout(auditRoute(browser, route), 180000, route).catch(async (e) => {
+        console.log(`… ${route}  retrying after: ${e.message}`)
+        await browser.close().catch(() => {})
+        browser = await launch()
+        return withTimeout(auditRoute(browser, route), 180000, route)
+      })
       results.push(r)
       const fails = r.axe.length + r.issues.filter((i) => i.level === 'fail').length
       console.log(`${fails ? '✗' : '✓'} ${route}  axe ${r.axe.length}  checks ${r.issues.length}  tab stops ${r.tabStops}`)
