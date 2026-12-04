@@ -564,8 +564,12 @@ results.sort((a, b) => routes.indexOf(a.route) - routes.indexOf(b.route))
 // Cross-route checks: unique titles (2.4.2) and lang that matches a locale prefix (3.1.1).
 const cross = []
 const byTitle = new Map()
-for (const r of results) if (r.title !== undefined) byTitle.set(r.title, [...(byTitle.get(r.title) ?? []), r.route])
-for (const [title, rs] of byTitle) {
+// Two languages can share a word ("Créditos" in Spanish and Portuguese), so titles
+// only have to be unique within a language.
+const titleKey = (r) => `${(r.lang || '').toLowerCase()}\n${r.title}`
+for (const r of results) if (r.title !== undefined) byTitle.set(titleKey(r), [...(byTitle.get(titleKey(r)) ?? []), r.route])
+for (const [key, rs] of byTitle) {
+  const title = key.split('\n')[1]
   if (!title) cross.push({ sc: '2.4.2', level: 'fail', check: 'title', msg: `No <title>: ${rs.join(', ')}` })
   else if (rs.length > 1) cross.push({ sc: '2.4.2', level: 'fail', check: 'title', msg: `Title "${title}" is shared by ${rs.join(', ')}` })
 }
