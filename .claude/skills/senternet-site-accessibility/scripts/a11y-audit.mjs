@@ -419,6 +419,14 @@ const scrollThrough = async () => {
   scrollTo(0, 0)
   for (let i = 0; i < 20 && scrollY !== 0; i++) await new Promise((r) => setTimeout(r, 50))
   await new Promise((r) => setTimeout(r, 150))
+  // Scrolling sets off scroll-reveal fades. Let them finish (three seconds at most)
+  // so axe measures the settled colours, not text caught half faded in. Looping and
+  // long animations are left alone for the motion check.
+  const entering = document.getAnimations().filter((a) => {
+    const t = a.effect?.getComputedTiming()
+    return a.playState === 'running' && t && Number.isFinite(t.endTime) && t.endTime <= 5000
+  })
+  await Promise.race([Promise.allSettled(entering.map((a) => a.finished)), new Promise((r) => setTimeout(r, 3000))])
 }
 
 // ---- driver ---------------------------------------------------------------
@@ -603,4 +611,16 @@ fs.mkdirSync(outDir, { recursive: true })
 fs.writeFileSync(path.join(outDir, 'report.json'), JSON.stringify({ base, routes: results, cross }, null, 2))
 fs.writeFileSync(path.join(outDir, 'report.md'), md.join('\n'))
 console.log(`\n${failCount} blocking finding(s), ${group(reviews, (i) => i.check).size} review item(s). Report: ${path.join(outDir, 'report.md')}`)
+// In CI the report file is gone with the runner, so put what blocked into the log.
+if (failCount) {
+  console.log('\nBlocking:')
+  for (const [id, vs] of group(axeAll, (v) => v.id)) {
+    console.log(`- axe ${id} (${routeList(vs.map((v) => `${v.route} [${v.where}]`))})`)
+    for (const smp of vs[0].samples.slice(0, 3)) console.log(`    ${smp.target}: ${smp.why}`)
+  }
+  for (const [check, is] of group(fails, (i) => i.check)) {
+    console.log(`- ${check} (${routeList(is.map((i) => i.route))})`)
+    for (const m of [...new Set(is.map((i) => i.msg))].slice(0, 3)) console.log(`    ${m}`)
+  }
+}
 process.exit(failCount && !flag('no-fail') ? 1 : 0)
