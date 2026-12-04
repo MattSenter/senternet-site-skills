@@ -286,6 +286,9 @@ const targetSize = () => {
 const covered = async () => {
   const A = window.__a11y
   const hits = []
+  // With a modal open (a first-visit tour, a consent dialog) everything behind it is
+  // covered on purpose.
+  if ([...document.querySelectorAll('[aria-modal="true"], dialog[open]')].some((d) => A.visible(d))) return []
   for (const el of A.tabbables()) {
     el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' })
     let tested = 0
@@ -375,7 +378,20 @@ const autoMotion = async () => {
 }
 
 const runAxe = async (o) => {
-  const r = await window.axe.run(document, o)
+  // Text caught halfway through a fade-in reads as low contrast. Wait for entrance
+  // animations before axe runs, and if it still reports something while one is in
+  // flight (a tour or toast that opened on a timer), wait and run it once more.
+  const entering = () => document.getAnimations().filter((a) => {
+    const t = a.effect?.getComputedTiming()
+    return a.playState === 'running' && t && Number.isFinite(t.endTime) && t.endTime <= 5000
+  })
+  const settled = () => Promise.race([Promise.allSettled(entering().map((a) => a.finished)), new Promise((res) => setTimeout(res, 3000))])
+  await settled()
+  let r = await window.axe.run(document, o)
+  if (r.violations.length && entering().length) {
+    await settled()
+    r = await window.axe.run(document, o)
+  }
   const slim = (v) => ({
     id: v.id, impact: v.impact, help: v.help, helpUrl: v.helpUrl,
     sc: v.tags.filter((t) => /^wcag\d{3,}$/.test(t)).map((t) => t.slice(4).split('').join('.').replace(/^(\d)\.(\d)\.(.*)$/, (_, a, b, c) => `${a}.${b}.${c.replace(/\./g, '')}`)),
